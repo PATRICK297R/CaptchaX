@@ -2,3 +2,8 @@ node_modules/
 .env
 *.log
 .DS_Store
+
+# Runtime artefacts (Chrome/Xvfb cache di dalam WorkingDirectory)
+.cache/
+.config/
+.local/

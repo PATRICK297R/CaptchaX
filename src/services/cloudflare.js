@@ -183,17 +183,24 @@ async function solveCloudflare({
         '--no-sandbox',
         '--disable-setuid-sandbox',
         '--disable-quic',
+        // Cloudflare mendeteksi navigator.webdriver=true -> challenge looping.
+        // Flag ini mematikan AutomationControlled sehingga challenge bisa lolos.
+        '--disable-blink-features=AutomationControlled',
         `--window-size=${WIDTH},${HEIGHT}`,
     ];
     if (parsed) args.push(`--proxy-server=${parsed.serverUrl}`);
 
+    // Managed Challenge tidak bisa diselesaikan dalam mode headless:
+    // Cloudflare mendeteksi HeadlessChrome dan challenge looping tanpa henti.
+    // Wajib headful (Xvfb) + turnstile:true agar ghost-cursor melakukan klik
+    // mouse asli pada checkbox.
     const {
         browser,
         page
     } = await connect({
-        headless,
+        headless: false,
         args,
-        turnstile: false,
+        turnstile: true,
         connectOption: {},
         disableXvfb: false,
         ignoreAllFlags: false,
@@ -204,7 +211,9 @@ async function solveCloudflare({
             width: WIDTH,
             height: HEIGHT
         });
-        await page.setUserAgent(userAgent);
+        // Sengaja TIDAK override User-Agent: UA palsu (mis. Chrome/124) tidak
+        // cocok dengan UA asli browser (Chrome/159) dan memicu deteksi
+        // fingerprint Cloudflare. UA native sudah terlihat wajar di mode headful.
 
         if (parsed?.username) {
             await page.authenticate({
@@ -229,6 +238,23 @@ async function solveCloudflare({
 
         await sleep(2000);
 
+        // Deteksi rate limit (429) dari origin/situs target. Tanpa ini,
+        // kegagalan 429 akan salah dilaporkan sebagai "cookie tidak didapat".
+        const bodyText = await page.evaluate(
+            () => (document.body ? document.body.innerText : '')
+        ).catch(() => '');
+        const rateLimited =
+            /HTTP ERROR 429|429 Too Many Requests|Too Many Requests/i.test(bodyText) ||
+            page.url().startsWith('chrome-error://');
+        if (rateLimited) {
+            await browser.close();
+            return {
+                url,
+                success: false,
+                error: 'Target returned HTTP 429 (rate limited). Tunggu beberapa saat lalu coba lagi.'
+            };
+        }
+
         let cookies = await page.cookies().catch(() => []);
         let clearance = extractClearance(cookies);
 
@@ -250,7 +276,32 @@ async function solveCloudflare({
             clearance = extractClearance(cookies);
         }
 
+        // Cookie cf_clearance bisa muncul walau challenge TIDAK lolos
+        // (Cloudflare tetap memberi cookie sementara saat masih looping).
+        // Jadi verifikasi dengan memuat ulang halaman dan memastikan
+        // challenge sudah hilang sebelum melaporkan sukses.
+        let challengePassed = false;
+        for (let i = 0; i < 20; i++) {
+            const html = await page.content().catch(() => '');
+            const title = await page.title().catch(() => '');
+            if (!html.includes('cf_chl_opt') && !/Just a moment/i.test(title)) {
+                challengePassed = true;
+                break;
+            }
+            await sleep(1000);
+        }
+
+        if (!challengePassed) {
+            await browser.close();
+            return {
+                url,
+                success: false,
+                error: 'Cloudflare challenge not passed (still on challenge page)'
+            };
+        }
+
         const finalUA = await page.evaluate(() => navigator.userAgent).catch(() => userAgent);
+        const finalUrl = page.url();
 
         await browser.close();
 
@@ -268,7 +319,7 @@ async function solveCloudflare({
 
         return {
             success: true,
-            url,
+            url: finalUrl || url,
             proxy: chosenProxy,
             user_agent: finalUA,
             cf_clearance: clearance.value,

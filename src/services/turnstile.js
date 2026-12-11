@@ -355,6 +355,14 @@ class BypassService {
 
           page.on("response", async (res) => {
             try {
+              if (res.status() === 429) {
+                if (!resolved) {
+                  resolved = true;
+                  clearTimeout(timeoutHandler);
+                  reject(new Error("Target returned HTTP 429 (rate limited). Tunggu beberapa saat lalu coba lagi."));
+                }
+                return;
+              }
               if (!resolved && [200, 302].includes(res.status()) && [url, url + "/"].includes(res.url())) {
                 await page.waitForNavigation({ waitUntil: "load", timeout: 5000 }).catch(() => {});
                 const html = await page.content();

@@ -45,23 +45,29 @@ class BrowserService {
       const { browser } = await connect({
         headless: false,
         turnstile: true,
+        // PENTING: args harus di top-level, bukan di dalam connectOption.
+        // connectOption diteruskan ke puppeteer.connect() sehingga flag launch
+        // di dalamnya diabaikan dan navigator.webdriver tetap true.
+        args: [
+          `--window-size=${width},${height}`,
+          '--no-sandbox',
+          '--disable-setuid-sandbox',
+          '--disable-dev-shm-usage',
+          '--disable-gpu',
+          '--no-first-run',
+          '--disable-extensions',
+          '--disable-sync',
+          '--disable-translate',
+          // JANGAN pakai --disable-web-security: mematikan CORS/SOP dan
+          // langsung terdeteksi Cloudflare (challenge tidak pernah lolos).
+          // JANGAN pakai --disable-features=VizDisplayCompositor: alasan sama.
+          // Flag ini mematikan AutomationControlled agar navigator.webdriver=false.
+          '--disable-blink-features=AutomationControlled',
+        ],
         connectOption: {
           defaultViewport: { width, height },
           timeout: 45000,
           protocolTimeout: 120000,
-          args: [
-            `--window-size=${width},${height}`,
-            '--no-sandbox',
-            '--disable-setuid-sandbox',
-            '--disable-dev-shm-usage',
-            '--disable-gpu',
-            '--no-first-run',
-            '--disable-extensions',
-            '--disable-sync',
-            '--disable-translate',
-            '--disable-web-security',
-            '--disable-features=VizDisplayCompositor',
-          ],
         },
         disableXvfb: false,
       });
